@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Stock Voice Ticker</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    label { display:block; margin-top:10px; }
+  </style>
+</head>
+<body>
+  <h1>Stock Voice Ticker</h1>
+
+  <label>
+    Market (e.g. NASDAQ):
+    <input id="market" value="NASDAQ" />
+  </label>
+
+  <label>
+    Symbol (e.g. AAPL):
+    <input id="symbol" value="AAPL" />
+  </label>
+
+  <label>
+    Speak interval (seconds):
+    <input id="interval" type="number" value="30" min="5" />
+  </label>
+
+  <button id="startBtn">Start</button>
+  <button id="stopBtn">Stop</button>
+
+  <p>Status: <span id="status">Disconnected</span></p>
+  <p>Last price: <span id="price">-</span></p>
+  <p>Last time: <span id="time">-</span></p>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const priceEl = document.getElementById('price');
+    const timeEl = document.getElementById('time');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const marketInput = document.getElementById('market');
+    const symbolInput = document.getElementById('symbol');
+    const intervalInput = document.getElementById('interval');
+
+    let socket = null;
+    let lastPrice = null;
+    let speakTimer = null;
+
+    function speak(text) {
+      if (!('speechSynthesis' in window)) {
+        alert('Your browser does not support speechSynthesis');
+        return;
+      }
+      const msg = new SpeechSynthesisUtterance(text);
+      msg.lang = 'en-US';
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(msg);
+    }
+
+    function connect() {
+      const market = marketInput.value.trim();
+      const symbol = symbolInput.value.trim().toUpperCase();
+      const intervalSec = parseInt(intervalInput.value, 10) || 30;
+
+      if (!market || !symbol) {
+        alert('Please input market and symbol');
+        return;
+      }
+
+      // 關閉舊連線
+      if (socket) {
+        socket.close();
+        socket = null;
+      }
+      if (speakTimer) {
+        clearInterval(speakTimer);
+        speakTimer = null;
+      }
+
+      statusEl.textContent = 'Connecting...';
+
+      // Real Time Finance WebSocket 公開端點 [web:23]
+      socket = new WebSocket('wss://real-time-finance.com/ws');
+
+      socket.onopen = () => {
+        statusEl.textContent = 'Connected';
+        const subscriptionPayload = {
+          instrument: symbol,
+          exchange: market
+        };
+        socket.send(JSON.stringify(subscriptionPayload));
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.price) {
+            lastPrice = data.price;
+            priceEl.textContent = data.price;
+          }
+          if (data.time) {
+            const ts = new Date(data.time * 1000);
+            timeEl.textContent = ts.toLocaleTimeString();
+          }
+        } catch (e) {
+          console.error('Invalid data', e);
+        }
+      };
+
+      socket.onclose = () => {
+        statusEl.textContent = 'Disconnected';
+        if (speakTimer) {
+          clearInterval(speakTimer);
+          speakTimer = null;
+        }
+      };
+
+      socket.onerror = (err) => {
+        console.error('WebSocket error', err);
+        statusEl.textContent = 'Error';
+      };
+
+      // 定時用語音讀出價格
+      speakTimer = setInterval(() => {
+        if (lastPrice !== null) {
+          const text = `${symbol} price is ${lastPrice}`;
+          speak(text);
+        }
+      }, intervalSec * 1000);
+    }
+
+    function disconnect() {
+      if (socket) {
+        socket.close();
+        socket = null;
+      }
+      if (speakTimer) {
+        clearInterval(speakTimer);
+        speakTimer = null;
+      }
+      statusEl.textContent = 'Disconnected';
+      window.speechSynthesis.cancel();
+    }
+
+    startBtn.addEventListener('click', connect);
+    stopBtn.addEventListener('click', disconnect);
+  </script>
+</body>
+</html>
