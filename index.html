@@ -1,150 +1,248 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>Stock Voice Ticker</title>
-  <style>
-    body { font-family: sans-serif; padding: 20px; }
-    label { display:block; margin-top:10px; }
-  </style>
-</head>
-<body>
-  <h1>Stock Voice Ticker</h1>
-
-  <label>
-    Market (e.g. NASDAQ):
-    <input id="market" value="NASDAQ" />
-  </label>
-
-  <label>
-    Symbol (e.g. AAPL):
-    <input id="symbol" value="AAPL" />
-  </label>
-
-  <label>
-    Speak interval (seconds):
-    <input id="interval" type="number" value="30" min="5" />
-  </label>
-
-  <button id="startBtn">Start</button>
-  <button id="stopBtn">Stop</button>
-
-  <p>Status: <span id="status">Disconnected</span></p>
-  <p>Last price: <span id="price">-</span></p>
-  <p>Last time: <span id="time">-</span></p>
-
-  <script>
-    const statusEl = document.getElementById('status');
-    const priceEl = document.getElementById('price');
-    const timeEl = document.getElementById('time');
-    const startBtn = document.getElementById('startBtn');
-    const stopBtn = document.getElementById('stopBtn');
-    const marketInput = document.getElementById('market');
-    const symbolInput = document.getElementById('symbol');
-    const intervalInput = document.getElementById('interval');
-
-    let socket = null;
-    let lastPrice = null;
-    let speakTimer = null;
-
-    function speak(text) {
-      if (!('speechSynthesis' in window)) {
-        alert('Your browser does not support speechSynthesis');
-        return;
+<!doctype html>
+<html lang="zh-HK">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>股票升跌 20% 損益試算器</title>
+    <style>
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+          Arial, sans-serif;
+        max-width: 600px;
+        margin: 20px auto;
+        padding: 15px;
+        background-color: #f8f9fa;
+        color: #333;
       }
-      const msg = new SpeechSynthesisUtterance(text);
-      msg.lang = 'en-US';
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(msg);
-    }
-
-    function connect() {
-      const market = marketInput.value.trim();
-      const symbol = symbolInput.value.trim().toUpperCase();
-      const intervalSec = parseInt(intervalInput.value, 10) || 30;
-
-      if (!market || !symbol) {
-        alert('Please input market and symbol');
-        return;
+      .card {
+        background: white;
+        padding: 20px;
+        border-radius: 12px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
       }
-
-      // 關閉舊連線
-      if (socket) {
-        socket.close();
-        socket = null;
+      h2 {
+        margin-top: 0;
+        text-align: center;
+        color: #1a1a1a;
+        font-size: 20px;
       }
-      if (speakTimer) {
-        clearInterval(speakTimer);
-        speakTimer = null;
+      .input-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-bottom: 16px;
       }
+      .input-group {
+        display: flex;
+        flex-direction: column;
+      }
+      label {
+        margin-bottom: 4px;
+        font-weight: 600;
+        font-size: 13px;
+      }
+      input,
+      select {
+        padding: 8px 10px;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        font-size: 15px;
+      }
+      input:focus,
+      select:focus {
+        outline: none;
+        border-color: #007bff;
+      }
+      .table-container {
+        max-height: 450px;
+        overflow-y: auto;
+        border: 1px solid #eee;
+        border-radius: 6px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 8px 10px;
+        text-align: right;
+        border-bottom: 1px solid #eee;
+        font-size: 14px;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background-color: #f1f3f5;
+        font-size: 13px;
+        z-index: 1;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      .up {
+        color: #d93025;
+        font-weight: bold;
+      } /* 港/台股：漲紅 */
+      .down {
+        color: #188038;
+        font-weight: bold;
+      } /* 港/台股：跌綠 */
+      .base {
+        font-weight: bold;
+        background-color: #e8f0fe;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h2>股票升跌 20% 損益試算器</h2>
 
-      statusEl.textContent = 'Connecting...';
+      <div class="input-grid">
+        <div class="input-group">
+          <label for="price">現時股價 ($):</label>
+          <input
+            type="number"
+            id="price"
+            placeholder="例: 100"
+            step="any"
+            oninput="calculate()"
+          />
+        </div>
+        <div class="input-group">
+          <label for="shares">持股數量 (股):</label>
+          <input
+            type="number"
+            id="shares"
+            placeholder="例: 1000"
+            step="any"
+            oninput="calculate()"
+          />
+        </div>
+      </div>
 
-      // Real Time Finance WebSocket 公開端點 [web:23]
-      socket = new WebSocket('wss://real-time-finance.com/ws');
+      <div class="input-grid">
+        <div class="input-group">
+          <label for="step">顯示間隔:</label>
+          <select id="step" onchange="calculate()">
+            <option value="1">每 1% 顯示</option>
+            <option value="2">每 2% 顯示</option>
+            <option value="5">每 5% 顯示</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="color-style">顏色模式:</label>
+          <select id="color-style" onchange="calculate()">
+            <option value="hk">港/台股 (漲紅跌綠)</option>
+            <option value="us">美股 (漲綠跌紅)</option>
+          </select>
+        </div>
+      </div>
 
-      socket.onopen = () => {
-        statusEl.textContent = 'Connected';
-        const subscriptionPayload = {
-          instrument: symbol,
-          exchange: market
-        };
-        socket.send(JSON.stringify(subscriptionPayload));
-      };
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>變動</th>
+              <th>目標股價</th>
+              <th>估計損益 ($)</th>
+              <th>總價值 ($)</th>
+            </tr>
+          </thead>
+          <tbody id="result-table">
+            <tr>
+              <td colspan="4" style="text-align: center; color: #888">
+                請輸入現時股價
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
 
-      socket.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.price) {
-            lastPrice = data.price;
-            priceEl.textContent = data.price;
+    <script>
+      function calculate() {
+        const price = parseFloat(document.getElementById("price").value);
+        const shares = parseFloat(document.getElementById("shares").value) || 0;
+        const step = parseInt(document.getElementById("step").value);
+        const colorStyle = document.getElementById("color-style").value;
+        const tbody = document.getElementById("result-table");
+
+        if (isNaN(price) || price <= 0) {
+          tbody.innerHTML =
+            '<tr><td colspan="4" style="text-align:center; color:#888;">請輸入有效股價</td></tr>';
+          return;
+        }
+
+        // 生成 -20% 到 +20% 的陣列
+        const percentages = [];
+        for (let i = 20; i >= -20; i -= step) {
+          percentages.push(i);
+        }
+        if (!percentages.includes(0)) {
+          percentages.push(0);
+          percentages.sort((a, b) => b - a);
+        }
+
+        const initialTotal = price * shares;
+        let html = "";
+
+        percentages.forEach((pct) => {
+          const targetPrice = price * (1 + pct / 100);
+          const totalValue = targetPrice * shares;
+          const diffValue = totalValue - initialTotal; // 計算賺跌金額
+
+          let classStyle = "";
+          let pctText = "";
+
+          const isUp = pct > 0;
+          const isDown = pct < 0;
+
+          if (colorStyle === "hk") {
+            classStyle = isUp ? "up" : isDown ? "down" : "base";
+          } else {
+            classStyle = isUp ? "down" : isDown ? "up" : "base";
           }
-          if (data.time) {
-            const ts = new Date(data.time * 1000);
-            timeEl.textContent = ts.toLocaleTimeString();
+
+          if (isUp) pctText = `+${pct}%`;
+          else if (isDown) pctText = `${pct}%`;
+          else pctText = "現價 (0%)";
+
+          const priceFormatted = targetPrice.toFixed(2);
+
+          // 格式化損益顯示
+          let diffFormatted = "-";
+          if (shares > 0) {
+            if (diffValue > 0)
+              diffFormatted = `+$${diffValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            else if (diffValue < 0)
+              diffFormatted = `-$${Math.abs(diffValue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            else diffFormatted = "$0.00";
           }
-        } catch (e) {
-          console.error('Invalid data', e);
-        }
-      };
 
-      socket.onclose = () => {
-        statusEl.textContent = 'Disconnected';
-        if (speakTimer) {
-          clearInterval(speakTimer);
-          speakTimer = null;
-        }
-      };
+          const valueFormatted =
+            shares > 0
+              ? "$" +
+                totalValue.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })
+              : "-";
 
-      socket.onerror = (err) => {
-        console.error('WebSocket error', err);
-        statusEl.textContent = 'Error';
-      };
+          html += `
+      <tr class="${pct === 0 ? "base" : ""}">
+        <td class="${classStyle}">${pctText}</td>
+        <td>$${priceFormatted}</td>
+        <td class="${classStyle}">${diffFormatted}</td>
+        <td>${valueFormatted}</td>
+      </tr>
+    `;
+        });
 
-      // 定時用語音讀出價格
-      speakTimer = setInterval(() => {
-        if (lastPrice !== null) {
-          const text = `${symbol} price is ${lastPrice}`;
-          speak(text);
-        }
-      }, intervalSec * 1000);
-    }
-
-    function disconnect() {
-      if (socket) {
-        socket.close();
-        socket = null;
+        tbody.innerHTML = html;
       }
-      if (speakTimer) {
-        clearInterval(speakTimer);
-        speakTimer = null;
-      }
-      statusEl.textContent = 'Disconnected';
-      window.speechSynthesis.cancel();
-    }
-
-    startBtn.addEventListener('click', connect);
-    stopBtn.addEventListener('click', disconnect);
-  </script>
-</body>
+    </script>
+  </body>
 </html>
